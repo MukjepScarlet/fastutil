@@ -1,5 +1,12 @@
 8.5.20
 
+- FastByteArrayInputStream, FastMultiByteArrayInputStream and
+  FastBufferedInputStream implement readAllBytes(), readNBytes(),
+  transferTo() and skipNBytes(). The methods are available on Java 8, and
+  they override the corresponding InputStream methods on Java 9+ (12+ for
+  skipNBytes()), using the backing arrays or bypassing the internal buffer
+  when possible. Subclasses overriding read() are not bypassed.
+
 - Fixed removeAll() with a type-specific argument for collections that
   may contain duplicates (e.g., sublists and map value collections), which
   was removing just the first occurrence of each element. Thanks to David

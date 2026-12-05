@@ -18,8 +18,11 @@ package it.unimi.dsi.fastutil.io;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.channels.FileChannel;
+import java.util.Arrays;
 import java.util.EnumSet;
+import java.util.Objects;
 
 import it.unimi.dsi.fastutil.bytes.ByteArrays;
 
@@ -229,6 +232,121 @@ public class FastBufferedInputStream extends MeasurableInputStream implements Re
 
 		// Note that head >= 0, and necessarily toRead > 0
 		return toRead + head;
+	}
+
+	/**
+	 * Reads all remaining bytes from this stream.
+	 *
+	 * <p>
+	 * This method overrides {@code InputStream.readAllBytes()} on Java&nbsp;9+, but it is available
+	 * on Java&nbsp;8, too. Buffered bytes are returned first; then, the underlying stream is read
+	 * directly, without copying through the internal buffer. At the end of the stream, an empty
+	 * array is returned. This method does not close the stream.
+	 *
+	 * @return a new array containing the remaining bytes of this stream.
+	 */
+	public byte[] readAllBytes() throws IOException {
+		return readNBytes(Integer.MAX_VALUE);
+	}
+
+	/**
+	 * Reads up to a specified number of bytes from this stream.
+	 *
+	 * <p>
+	 * This method overrides {@code InputStream.readNBytes(int)} on Java&nbsp;11+, but it is
+	 * available on Java&nbsp;8, too. Buffered bytes are returned first; then, the underlying
+	 * stream is read directly.
+	 *
+	 * @param len the maximum number of bytes to read.
+	 * @return a new array containing the bytes read (possibly empty).
+	 * @throws IllegalArgumentException if {@code len} is negative.
+	 */
+	public byte[] readNBytes(final int len) throws IOException {
+		if (len < 0) throw new IllegalArgumentException("len < 0");
+		// Subclasses might override read(byte[], int, int): do not bypass it.
+		if (getClass() != FastBufferedInputStream.class) return InputStreamSupport.readNBytes(this::read, len);
+		final int head = Math.min(len, avail);
+		final int headPos = pos;
+		pos += head;
+		avail -= head;
+		readBytes += head;
+		final InputStream is = this.is;
+		final byte[] result = InputStreamSupport.readNBytes((b, off, l) -> {
+			final int r = is.read(b, off, l);
+			if (r > 0) readBytes += r;
+			return r;
+		}, len, buffer, headPos, head);
+		return result;
+	}
+
+	/**
+	 * Reads the requested number of bytes from this stream into the given byte array.
+	 *
+	 * <p>
+	 * This method overrides {@code InputStream.readNBytes(byte[], int, int)} on Java&nbsp;9+, but
+	 * it is available on Java&nbsp;8, too. It calls {@link #read(byte[], int, int)} repeatedly
+	 * until {@code len} bytes have been read or the end of the stream is reached.
+	 *
+	 * @param b the destination array.
+	 * @param off the first position of {@code b} to fill.
+	 * @param len the maximum number of bytes to read.
+	 * @return the number of bytes actually read (possibly zero).
+	 * @throws IndexOutOfBoundsException if {@code off} or {@code len} are negative, or if
+	 *             {@code len} is greater than {@code b.length - off}.
+	 */
+	public int readNBytes(final byte[] b, final int off, final int len) throws IOException {
+		return InputStreamSupport.readNBytes(this::read, b, off, len);
+	}
+
+	/**
+	 * Writes all remaining bytes of this stream to the given output stream.
+	 *
+	 * <p>
+	 * This method overrides {@code InputStream.transferTo(OutputStream)} on Java&nbsp;9+, but it is
+	 * available on Java&nbsp;8, too. Buffered bytes are written first (from a copy, so that
+	 * {@code out} never sees the internal buffer); then, the underlying stream is copied using a
+	 * temporary buffer. On return, this stream is at its end. This method does not close either
+	 * stream.
+	 *
+	 * @param out the output stream.
+	 * @return the number of bytes transferred.
+	 */
+	public long transferTo(final OutputStream out) throws IOException {
+		Objects.requireNonNull(out, "out");
+		// Subclasses might override read(byte[], int, int): do not bypass it.
+		if (getClass() != FastBufferedInputStream.class) return InputStreamSupport.transferTo(this::read, out);
+		long transferred = 0;
+		if (avail > 0) {
+			final int head = avail;
+			final byte[] copy = Arrays.copyOfRange(buffer, pos, pos + head);
+			pos = avail = 0;
+			readBytes += head;
+			out.write(copy);
+			transferred = head;
+		}
+		final InputStream is = this.is;
+		final long rest = InputStreamSupport.transferTo((b, off, l) -> {
+			final int r = is.read(b, off, l);
+			if (r > 0) readBytes += r;
+			return r;
+		}, out);
+		return rest > Long.MAX_VALUE - transferred ? Long.MAX_VALUE : transferred + rest;
+	}
+
+	/**
+	 * Skips exactly the given number of bytes.
+	 *
+	 * <p>
+	 * This method overrides {@code InputStream.skipNBytes(long)} on Java&nbsp;12+, but it is
+	 * available on Java&nbsp;8, too. It is based on {@link #skip(long)} and {@link #read()}. If
+	 * {@code n} is zero or negative, no bytes are skipped.
+	 *
+	 * @param n the number of bytes to skip.
+	 * @throws java.io.EOFException if the end of the stream is reached before skipping {@code n}
+	 *             bytes.
+	 */
+	public void skipNBytes(final long n) throws IOException {
+		InputStreamSupport.skipNBytes(this, n);
 	}
 
 	/** Reads a line into the given byte array using {@linkplain #ALL_TERMINATORS all terminators}.
